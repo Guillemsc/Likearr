@@ -46,7 +46,7 @@ final class PlaylistTracks {
         return new Discovery(tracks, excludedPlaylists);
     }
 
-    static void transfer(JellyfinClient jellyfin, String playlistId, String oldId, String newId) throws Exception {
+    static boolean transfer(JellyfinClient jellyfin, String playlistId, String oldId, String newId) throws Exception {
         List<JsonNode> entries = jellyfin.playlistItems(playlistId);
         if (indexOf(entries, newId) < 0) {
             jellyfin.addToPlaylist(playlistId, newId);
@@ -55,14 +55,22 @@ final class PlaylistTracks {
 
         int newIndex = indexOf(entries, newId);
         if (newIndex < 0) throw new IOException("New playlist track not verified: " + playlistId);
-        if (oldId.equals(newId)) return;
+        if (oldId.equals(newId)) return true;
 
         int oldIndex = indexOf(entries, oldId);
-        if (oldIndex >= 0 && newIndex > oldIndex) {
-            jellyfin.movePlaylistEntry(playlistId, entryId(entries.get(newIndex)), oldIndex);
+        boolean positionPreserved = true;
+        // Removing the original will shift an immediately following replacement into its position.
+        if (oldIndex >= 0 && newIndex > oldIndex + 1) {
+            try {
+                jellyfin.movePlaylistEntry(playlistId, entryId(entries.get(newIndex)), oldIndex);
+            } catch (IOException ex) {
+                System.err.println("Could not reorder playlist track: " + ex.getMessage());
+            }
             entries = jellyfin.playlistItems(playlistId);
-            if (indexOf(entries, newId) < 0 || indexOf(entries, newId) > indexOf(entries, oldId))
-                throw new IOException("New playlist track position not verified: " + playlistId);
+            newIndex = indexOf(entries, newId);
+            oldIndex = indexOf(entries, oldId);
+            if (newIndex < 0) throw new IOException("New playlist track not verified after reordering: " + playlistId);
+            positionPreserved = oldIndex < 0 || newIndex <= oldIndex + 1;
         }
 
         List<String> oldEntries = new ArrayList<>();
@@ -74,6 +82,7 @@ final class PlaylistTracks {
         entries = jellyfin.playlistItems(playlistId);
         if (indexOf(entries, newId) < 0 || indexOf(entries, oldId) >= 0)
             throw new IOException("Playlist transfer not verified: " + playlistId);
+        return positionPreserved;
     }
 
     private static int indexOf(List<JsonNode> items, String id) {

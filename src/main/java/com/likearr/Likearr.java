@@ -93,6 +93,13 @@ public final class Likearr {
         }
     }
 
+    void setPendingDetail(ObjectNode record, String detail) throws Exception {
+        if (!detail.equals(record.path("pending_detail").asText())) {
+            record.put("pending_detail", detail);
+            save();
+        }
+    }
+
     boolean duplicate(JsonNode item) throws Exception {
         String title = norm(item.path("Name").asText());
 
@@ -181,6 +188,7 @@ public final class Likearr {
             }
 
             if (!Files.exists(target)) {
+                setPendingDetail(record, "Waiting for a verified copy");
                 if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
                     System.err.println("Both original and destination missing: " + target);
                     continue;
@@ -201,12 +209,14 @@ public final class Likearr {
 
                 System.out.println("Verified copy; original retained: " + target);
                 Dashboard.record("copy", e.path("name").asText(), "Copy verified; waiting for Jellyfin");
+                setPendingDetail(record, "Waiting for Jellyfin to index the copy");
                 jellyfin.refreshLibrary();
             }
 
             List<JsonNode> matching = jellyfin.search(e.path("name").asText()).stream().filter(x -> !x.path("Path").asText().isBlank() && hostPath(x.path("Path").asText()).equals(target)).toList();
 
             if (matching.size() != 1) {
+                setPendingDetail(record, "Waiting for Jellyfin to index the copy");
                 System.out.println("PENDING Jellyfin indexing: " + target);
                 continue;
             }
@@ -220,6 +230,7 @@ public final class Likearr {
                 save();
             }
             if (favorite) {
+                setPendingDetail(record, "Waiting for favorite transfer");
                 jellyfin.setFavorite(id, true);
                 if (!jellyfin.isFavorite(id)) {
                     System.err.println("New favorite not verified: " + target);
@@ -227,13 +238,20 @@ public final class Likearr {
                 }
             }
 
+            if (!playlists.isEmpty()) setPendingDetail(record, "Waiting for playlist transfer");
             try {
-                for (String playlistId : playlists) PlaylistTracks.transfer(jellyfin, playlistId, oldId, id);
+                for (String playlistId : playlists) {
+                    if (!PlaylistTracks.transfer(jellyfin, playlistId, oldId, id))
+                        Dashboard.record("warning", e.path("name").asText(),
+                                "Playlist membership verified; Jellyfin could not restore the original position");
+                }
             } catch (IOException ex) {
                 System.err.println("PENDING playlist transfer: " + target + ": " + ex.getMessage());
+                setPendingDetail(record, "Playlist transfer could not be verified; retrying");
                 continue;
             }
 
+            setPendingDetail(record, "Verifying files and finishing move");
             if (Files.exists(source)) {
                 if (!sha(source).equals(hash) || !sha(target).equals(hash)) {
                     System.err.println("Files changed, original retained: " + source);
@@ -350,6 +368,7 @@ public final class Likearr {
                     e.put("user", user);
                     e.put("source_id", sourceId);
                     e.put("favorite", favorites.contains(sourceId));
+                    e.put("pending_detail", "Waiting for a verified copy");
                     ArrayNode playlists = e.putArray("playlists");
                     PlaylistTracks.Track track = discovery.tracks().get(sourceId);
                     if (track != null) track.playlists().forEach(playlists::add);

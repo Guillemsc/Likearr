@@ -4,6 +4,8 @@
 
 Likearr moves Explo tracks into the main Jellyfin music library when the configured user likes them or adds them to a personal playlist. It copies and verifies the file, waits until Jellyfin indexes the copy, transfers the original favorite status and personal playlist memberships, and verifies those references before removing the original file. Tracks saved only to playlists remain unliked. It skips matching tracks already indexed elsewhere in the main music library. Pending move records persist between runs and expire after 30 days; expiring a record does not delete music.
 
+Likearr preserves playlist positions when possible. If Jellyfin rejects a playlist reorder, Likearr keeps the verified replacement in the playlist, removes the obsolete reference, and records a warning if the position changed. The dashboard identifies whether a pending move is waiting for indexing, favorite transfer, or playlist transfer.
+
 Explo-generated playlists are excluded from both discovery and playlist updates. Likearr recognizes name prefixes such as `Explo`, `Weekly Exploration`, `Weekly Jams`, `Daily Jams`, `Fresh Releases` and `On Repeat`, including hyphenated and dated variants. If you have renamed Explo playlists or use custom imports, set `LIKEARR_EXPLO_PLAYLIST_PREFIXES` in `.env` to their names or prefixes, separated by commas. Matching ignores case, spaces around names, and hyphen/underscore differences. For example, `LIKEARR_EXPLO_PLAYLIST_PREFIXES=My Discovery,Imported Mix`.
 
 ## Java application

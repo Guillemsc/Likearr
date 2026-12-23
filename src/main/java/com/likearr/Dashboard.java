@@ -107,6 +107,7 @@ final class Dashboard {
             for (JsonNode entry : entries) {
                 ObjectNode item = waiting.addObject();
                 item.put("title", entry.path("name").asText("Unknown track"));
+                item.put("detail", entry.path("pending_detail").asText("Awaiting move verification"));
                 if (entry.path("created_at").isNumber()) item.put("createdAt", entry.path("created_at").asLong());
             }
         }

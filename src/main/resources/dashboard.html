@@ -219,9 +219,9 @@
           <div class="sub" id="timezone">Local time</div>
         </div>
         <div class="card">
-          <div class="label">Waiting for Jellyfin</div>
+          <div class="label">Pending moves</div>
           <div class="value" id="pending-count">—</div>
-          <div class="sub">Tracks awaiting a library scan</div>
+          <div class="sub">Tracks awaiting move verification</div>
         </div>
         <div class="card">
           <div class="label">Recent moves</div>
@@ -230,8 +230,7 @@
         </div>
       </div>
       <div class="section">
-        <h2>Waiting for Jellyfin</h2>
-        <span>Pending moves</span>
+        <h2>Pending moves</h2>
       </div>
       <div class="panel pending" id="pending"><div class="empty">Loading…</div></div>
       <div class="section">
@@ -301,7 +300,7 @@
                 row(
                   "◷",
                   x.title,
-                  "Waiting for Jellyfin to index the copy",
+                  x.detail || "Awaiting move verification",
                   x.createdAt ? new Date(x.createdAt * 1000).toLocaleString() : "",
                 ),
               ),

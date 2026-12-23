@@ -116,11 +116,11 @@ public final class JellyfinClient {
     }
 
     public void movePlaylistEntry(String playlistId, String entryId, int index) throws Exception {
-        request("POST", "/Playlists/" + playlistId + "/Items/" + entryId + "/Move/" + index, Map.of());
+        request("POST", "/Playlists/" + playlistId + "/Items/" + entryId + "/Move/" + index, Map.of("UserId", user));
     }
 
     public void removePlaylistEntries(String playlistId, List<String> entryIds) throws Exception {
-        request("DELETE", "/Playlists/" + playlistId + "/Items", Map.of("EntryIds", String.join(",", entryIds)));
+        request("DELETE", "/Playlists/" + playlistId + "/Items", Map.of("EntryIds", String.join(",", entryIds), "UserId", user));
     }
 
     public static JsonNode items(JsonNode result) throws IOException {

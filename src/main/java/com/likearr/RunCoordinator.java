@@ -60,7 +60,7 @@ final class RunCoordinator {
                     if (System.nanoTime() >= deadline) break;
                     Thread.sleep(60_000);
                 } while (System.nanoTime() < deadline);
-                Dashboard.record("pending", label, "Still waiting for Jellyfin; will retry at the next run");
+                Dashboard.record("pending", label, "Pending moves remain; will retry at the next run");
             }
         }
     }
