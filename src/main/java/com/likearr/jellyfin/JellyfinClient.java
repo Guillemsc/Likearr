@@ -88,6 +88,41 @@ public final class JellyfinClient {
                         "200"));
     }
 
+    public List<JsonNode> playlists() throws Exception {
+        return allItems("/Users/" + user + "/Items", Map.of(
+                "Recursive", "true", "IncludeItemTypes", "Playlist"));
+    }
+
+    public List<JsonNode> playlistItems(String playlistId) throws Exception {
+        return allItems("/Playlists/" + playlistId + "/Items", Map.of(
+                "UserId", user, "Fields", "Path,AlbumArtist,Album"));
+    }
+
+    private List<JsonNode> allItems(String path, Map<String, String> params) throws Exception {
+        List<JsonNode> all = new ArrayList<>();
+        var query = new java.util.HashMap<>(params);
+        query.put("Limit", "200");
+        while (true) {
+            query.put("StartIndex", Integer.toString(all.size()));
+            JsonNode result = request("GET", path, query);
+            JsonNode page = items(result);
+            page.forEach(all::add);
+            if (page.isEmpty() || all.size() >= result.path("TotalRecordCount").asInt(all.size())) return all;
+        }
+    }
+
+    public void addToPlaylist(String playlistId, String itemId) throws Exception {
+        request("POST", "/Playlists/" + playlistId + "/Items", Map.of("Ids", itemId, "UserId", user));
+    }
+
+    public void movePlaylistEntry(String playlistId, String entryId, int index) throws Exception {
+        request("POST", "/Playlists/" + playlistId + "/Items/" + entryId + "/Move/" + index, Map.of());
+    }
+
+    public void removePlaylistEntries(String playlistId, List<String> entryIds) throws Exception {
+        request("DELETE", "/Playlists/" + playlistId + "/Items", Map.of("EntryIds", String.join(",", entryIds)));
+    }
+
     public static JsonNode items(JsonNode result) throws IOException {
         JsonNode items = result.path("Items");
         if (!items.isArray()) throw new IOException("Jellyfin response missing Items");

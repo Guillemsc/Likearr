@@ -141,7 +141,7 @@ public final class Likearr {
         return result;
     }
 
-    void reconcile() throws Exception {
+    void reconcile(PlaylistTracks.Discovery discovery, Set<String> favorites) throws Exception {
         for (JsonNode e : new ArrayList<>(toList(pending))) {
             if (!user.equals(e.path("user").asText())) continue;
             if (!e.hasNonNull("source_id")) {
@@ -156,6 +156,19 @@ public final class Likearr {
                 System.err.println("Unsafe pending record; skipped");
                 continue;
             }
+
+            // Persist the original references before a library refresh can change them.
+            ObjectNode record = (ObjectNode) e;
+            boolean favorite = e.path("favorite").asBoolean(true) || favorites.contains(oldId);
+            Set<String> playlists = new LinkedHashSet<>();
+            e.path("playlists").forEach(p -> playlists.add(p.asText()));
+            PlaylistTracks.Track track = discovery.tracks().get(oldId);
+            if (track != null) playlists.addAll(track.playlists());
+            playlists.removeAll(discovery.excludedPlaylists());
+            record.put("favorite", favorite);
+            ArrayNode savedPlaylists = record.putArray("playlists");
+            playlists.forEach(savedPlaylists::add);
+            save();
 
             if (Files.exists(source) && (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || !sha(source).equals(hash))) {
                 System.err.println("Original changed: " + source);
@@ -186,7 +199,7 @@ public final class Likearr {
                     throw ex;
                 }
 
-                System.out.println("Verified copy; original remains liked: " + target);
+                System.out.println("Verified copy; original retained: " + target);
                 Dashboard.record("copy", e.path("name").asText(), "Copy verified; waiting for Jellyfin");
                 jellyfin.refreshLibrary();
             }
@@ -199,11 +212,25 @@ public final class Likearr {
             }
 
             String id = matching.getFirst().path("Id").asText();
+            if (id.isBlank()) throw new IOException("New Jellyfin track missing ID: " + target);
 
-            jellyfin.setFavorite(id, true);
+            if (Files.exists(source) && !oldId.equals(id) && jellyfin.isFavorite(oldId)) {
+                favorite = true;
+                record.put("favorite", true);
+                save();
+            }
+            if (favorite) {
+                jellyfin.setFavorite(id, true);
+                if (!jellyfin.isFavorite(id)) {
+                    System.err.println("New favorite not verified: " + target);
+                    continue;
+                }
+            }
 
-            if (!jellyfin.isFavorite(id)) {
-                System.err.println("New favorite not verified: " + target);
+            try {
+                for (String playlistId : playlists) PlaylistTracks.transfer(jellyfin, playlistId, oldId, id);
+            } catch (IOException ex) {
+                System.err.println("PENDING playlist transfer: " + target + ": " + ex.getMessage());
                 continue;
             }
 
@@ -212,7 +239,7 @@ public final class Likearr {
                     System.err.println("Files changed, original retained: " + source);
                     continue;
                 }
-                if (!oldId.equals(id)) {
+                if (favorite && !oldId.equals(id)) {
                     if (jellyfin.isFavorite(oldId))
                         jellyfin.setFavorite(oldId, false);
                     if (jellyfin.isFavorite(oldId)) {
@@ -226,8 +253,8 @@ public final class Likearr {
             pending.remove(indexOf(pending, e));
             save();
 
-            System.out.println("MOVED and favorite verified: " + target);
-            Dashboard.record("moved", e.path("name").asText(), "Moved and favorite verified");
+            System.out.println("MOVED and references verified: " + target);
+            Dashboard.record("moved", e.path("name").asText(), "Moved and references verified");
         }
     }
 
@@ -247,6 +274,19 @@ public final class Likearr {
     }
 
     int run(boolean apply) throws Exception {
+        Map<String, JsonNode> candidates = new LinkedHashMap<>();
+        int start = 0;
+        while (true) {
+            JsonNode result = jellyfin.favorites(start);
+            JsonNode items = JellyfinClient.items(result);
+            for (JsonNode item : items) candidates.put(item.path("Id").asText(), item);
+            start += items.size();
+            if (items.isEmpty() || start >= result.path("TotalRecordCount").asInt(start)) break;
+        }
+        Set<String> favorites = new HashSet<>(candidates.keySet());
+        PlaylistTracks.Discovery discovery = PlaylistTracks.discover(jellyfin);
+        discovery.tracks().forEach((id, track) -> candidates.putIfAbsent(id, track.item()));
+
         if (apply) {
             double cutoff = Instant.now().getEpochSecond() - 30.0 * 86400;
             for (JsonNode e : new ArrayList<>(toList(pending)))
@@ -255,75 +295,76 @@ public final class Likearr {
                     pending.remove(indexOf(pending, e));
                 }
             if (Files.exists(STATE)) save();
-            reconcile();
+            reconcile(discovery, favorites);
         }
 
-        int start = 0, found = 0, errors = 0, added = 0;
-        while (true) {
-            JsonNode result = jellyfin.favorites(start);
-            JsonNode items = JellyfinClient.items(result);
+        int found = 0, errors = 0, added = 0;
+        Set<Path> seen = new HashSet<>();
+        for (JsonNode item : candidates.values()) {
+            String raw = item.path("Path").asText();
+            if (raw.isBlank()) continue;
 
-            for (JsonNode item : items) {
-                String raw = item.path("Path").asText();
-                if (raw.isBlank()) continue;
+            Path source = hostPath(raw).toAbsolutePath().normalize();
+            if (!source.startsWith(EXPLO) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) continue;
 
-                Path source = hostPath(raw).toAbsolutePath().normalize();
-                if (!source.startsWith(EXPLO) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) continue;
+            Path real = source.toRealPath();
+            if (!real.startsWith(EXPLO.toRealPath())) continue;
 
-                Path real = source.toRealPath();
-                if (!real.startsWith(EXPLO.toRealPath())) continue;
+            source = real;
+            if (!seen.add(source)) continue;
+            found++;
+            Path actualSource = source;
 
-                source = real;
-                found++;
-                Path actualSource = source;
+            if (toList(pending).stream().anyMatch(x -> actualSource.toString().equals(x.path("source").asText()))) {
+                continue;
+            }
 
-                if (toList(pending).stream().anyMatch(x -> actualSource.toString().equals(x.path("source").asText()))) {
+            try {
+                String artist = item.path("AlbumArtist").asText();
+                if (artist.isBlank() && item.path("Artists").isArray() && !item.path("Artists").isEmpty()) {
+                    artist = item.path("Artists").get(0).asText();
+                }
+                String album = item.path("Album").asText();
+                if (!safeComponent(artist) || !safeComponent(album) || !safeComponent(source.getFileName().toString())) {
+                    throw new IOException("Missing or unsafe artist/album");
+                }
+                if (duplicate(item)) continue;
+
+                Path dir = directory(directory(MUSIC, artist), album);
+                Path target = dir.resolve(source.getFileName()).normalize();
+                if (Files.exists(target)) {
+                    System.out.println("EXISTS: " + target);
                     continue;
                 }
 
-                try {
-                    String artist = item.path("AlbumArtist").asText();
-                    if (artist.isBlank() && item.path("Artists").isArray() && !item.path("Artists").isEmpty()) {
-                        artist = item.path("Artists").get(0).asText();
-                    }
-                    String album = item.path("Album").asText();
-                    if (!safeComponent(artist) || !safeComponent(album) || !safeComponent(source.getFileName().toString())) {
-                        throw new IOException("Missing or unsafe artist/album");
-                    }
-                    if (duplicate(item)) continue;
-
-                    Path dir = directory(directory(MUSIC, artist), album);
-                    Path target = dir.resolve(source.getFileName()).normalize();
-                    if (Files.exists(target)) {
-                        System.out.println("EXISTS: " + target);
-                        continue;
-                    }
-
-                    System.out.println((apply ? "PLAN " : "WOULD MOVE ") + source + " -> " + target);
-                    if (apply) {
-                        ObjectNode e = pending.addObject();
-                        e.put("source", source.toString());
-                        e.put("target", target.toString());
-                        e.put("name", item.path("Name").asText());
-                        e.put("sha256", sha(source));
-                        e.put("user", user);
-                        e.put("source_id", item.path("Id").asText());
-                        e.put("created_at", Instant.now().getEpochSecond());
-                        save();
-                        added++;
-                    }
-                } catch (Exception ex) {
-                    errors++;
-                    System.err.println("ERROR " + source + ": " + ex.getMessage());
+                System.out.println((apply ? "PLAN " : "WOULD MOVE ") + source + " -> " + target);
+                if (apply) {
+                    String sourceId = item.path("Id").asText();
+                    if (sourceId.isBlank()) throw new IOException("Missing Jellyfin track ID");
+                    String hash = sha(source);
+                    ObjectNode e = pending.addObject();
+                    e.put("source", source.toString());
+                    e.put("target", target.toString());
+                    e.put("name", item.path("Name").asText());
+                    e.put("sha256", hash);
+                    e.put("user", user);
+                    e.put("source_id", sourceId);
+                    e.put("favorite", favorites.contains(sourceId));
+                    ArrayNode playlists = e.putArray("playlists");
+                    PlaylistTracks.Track track = discovery.tracks().get(sourceId);
+                    if (track != null) track.playlists().forEach(playlists::add);
+                    e.put("created_at", Instant.now().getEpochSecond());
+                    save();
+                    added++;
                 }
+            } catch (Exception ex) {
+                errors++;
+                System.err.println("ERROR " + source + ": " + ex.getMessage());
             }
-
-            start += items.size();
-            if (items.isEmpty() || start >= result.path("TotalRecordCount").asInt(start)) break;
         }
 
-        if (apply && added > 0) reconcile();
-        System.out.println("Favorites in Explo: " + found + "; new pending: " + added + "; errors: " + errors);
+        if (apply && added > 0) reconcile(discovery, favorites);
+        System.out.println("Saved tracks in Explo: " + found + "; new pending: " + added + "; errors: " + errors);
 
         return errors == 0 ? 0 : 1;
     }

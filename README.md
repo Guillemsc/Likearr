@@ -2,7 +2,9 @@
 
 # Likearr
 
-Likearr moves liked Explo tracks into the main Jellyfin music library. It copies and verifies the file, waits until Jellyfin indexes the copy, likes the new item, then removes the old like and original file. It skips matching tracks already indexed elsewhere in the main music library. Pending move records persist between runs and expire after 30 days; expiring a record does not delete music.
+Likearr moves Explo tracks into the main Jellyfin music library when the configured user likes them or adds them to a personal playlist. It copies and verifies the file, waits until Jellyfin indexes the copy, transfers the original favorite status and personal playlist memberships, and verifies those references before removing the original file. Tracks saved only to playlists remain unliked. It skips matching tracks already indexed elsewhere in the main music library. Pending move records persist between runs and expire after 30 days; expiring a record does not delete music.
+
+Explo-generated playlists are excluded from both discovery and playlist updates. Likearr recognizes name prefixes such as `Explo`, `Weekly Exploration`, `Weekly Jams`, `Daily Jams`, `Fresh Releases` and `On Repeat`, including hyphenated and dated variants. If you have renamed Explo playlists or use custom imports, set `LIKEARR_EXPLO_PLAYLIST_PREFIXES` in `.env` to their names or prefixes, separated by commas. Matching ignores case, spaces around names, and hyphen/underscore differences. For example, `LIKEARR_EXPLO_PLAYLIST_PREFIXES=My Discovery,Imported Mix`.
 
 ## Java application
 
@@ -16,11 +18,11 @@ The dashboard shows the daily schedule, pending moves and the last 200 activity 
 ssh -N -L 7676:127.0.0.1:7676 -p 5552 BateaCapital-admin@192.168.1.152
 ```
 
-Keep that command running and open `http://127.0.0.1:7676` on your computer. The activity history is stored in the existing persistent state directory. Run now checks for liked tracks and retries pending moves for up to 45 minutes. A state-directory lock prevents scheduled, manual and command-line runs from overlapping. For access outside a trusted network, use an authenticated proxy.
+Keep that command running and open `http://127.0.0.1:7676` on your computer. The activity history is stored in the existing persistent state directory. Run now checks for liked and playlist-saved tracks and retries pending moves for up to 45 minutes. A state-directory lock prevents scheduled, manual and command-line runs from overlapping. For access outside a trusted network, use an authenticated proxy.
 
 Build and test with `mvn clean verify`. The Dockerfile builds a Java runtime image. `compose.yaml` builds it locally; `deploy/compose.container-manager.yaml` pulls the published image from Docker Hub.
 
-All connection details and paths are configured with environment variables in `.env`; copy `.env.example` and set values for your Jellyfin server and filesystem. `LIKEARR_JELLYFIN_API_KEY` and `LIKEARR_JELLYFIN_USERNAME` select the account whose likes are processed. `LIKEARR_JELLYFIN_URL` is the server address. `LIKEARR_MUSIC_HOST` and `LIKEARR_STATE_HOST` are host paths mounted as `LIKEARR_MUSIC_ROOT` and `LIKEARR_STATE_ROOT` inside the container. `LIKEARR_EXPLO_ROOT` identifies the source folder, and `LIKEARR_JELLYFIN_MUSIC_ROOT` is the path prefix reported by Jellyfin. Likearr automatically creates `/state/promote-favorites-pending.json` when it first records a pending move; the host state directory remains mounted for persistence. `TZ` controls the daily schedule timezone. The default `compose.yaml` uses `env_file: .env`; keep that file private and never commit it.
+All connection details and paths are configured with environment variables in `.env`; copy `.env.example` and set values for your Jellyfin server and filesystem. `LIKEARR_JELLYFIN_API_KEY` and `LIKEARR_JELLYFIN_USERNAME` select the account whose likes and playlists are processed. `LIKEARR_JELLYFIN_URL` is the server address. `LIKEARR_MUSIC_HOST` and `LIKEARR_STATE_HOST` are host paths mounted as `LIKEARR_MUSIC_ROOT` and `LIKEARR_STATE_ROOT` inside the container. `LIKEARR_EXPLO_ROOT` identifies the source folder, and `LIKEARR_JELLYFIN_MUSIC_ROOT` is the path prefix reported by Jellyfin. Likearr automatically creates `/state/promote-favorites-pending.json` when it first records a pending move; the host state directory remains mounted for persistence. `TZ` controls the daily schedule timezone. The default `compose.yaml` uses `env_file: .env`; keep that file private and never commit it.
 
 This repository does not contain credentials, music, or live state. The currently running NAS container still uses the previous Python implementation; updating this repository alone does not deploy or start the Java application. Do not run both implementations at the same time: they share pending state and music files and do not coordinate with each other.
 
